@@ -49,6 +49,19 @@ class Sale(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True, blank=True)
 
+    voided_at = models.DateTimeField(null=True, blank=True)
+
+    voided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="sales_voided",
+        null=True,
+        blank=True,
+    )
+
+    void_reason = models.TextField(blank=True, default="")
+
+
     class Meta:
         ordering = ["-created_at", "-id"]
         constraints = [

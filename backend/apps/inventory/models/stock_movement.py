@@ -13,6 +13,7 @@ class StockMovement(models.Model):
     class MovementType(models.TextChoices):
         PURCHASE_RECEIPT = "PURCHASE_RECEIPT", "Purchase Receipt"
         SALE = "SALE", "Sale"
+        SALE_VOID = "SALE_VOID", "Voided Sale Stock Restoration"
         ADJUSTMENT_IN = "ADJUSTMENT_IN", "Stock Adjustment In"
         ADJUSTMENT_OUT = "ADJUSTMENT_OUT", "Stock Adjustment Out"
         DAMAGE = "DAMAGE", "Damaged Stock"
@@ -90,7 +91,6 @@ class StockMovement(models.Model):
 
     def clean(self):
         super().clean()
-
         if self.stock_batch_id and self.product_id:
             if self.stock_batch.product_id != self.product_id:
                 raise ValidationError({
@@ -102,6 +102,7 @@ class StockMovement(models.Model):
         expected_directions = {
             self.MovementType.PURCHASE_RECEIPT: self.Direction.IN,
             self.MovementType.SALE: self.Direction.OUT,
+            self.MovementType.SALE_VOID: self.Direction.IN,
             self.MovementType.ADJUSTMENT_IN: self.Direction.IN,
             self.MovementType.ADJUSTMENT_OUT: self.Direction.OUT,
             self.MovementType.DAMAGE: self.Direction.OUT,
