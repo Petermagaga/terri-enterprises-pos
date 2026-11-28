@@ -8,7 +8,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from apps.accounts.permissions import IsOwnerOrCashier
+from apps.accounts.permissions import IsOwner, IsOwnerOrCashier
 from apps.sales.api.serializers import (
     SaleSerializer,
     AddSaleItemSerializer,
@@ -21,6 +21,8 @@ from apps.sales.services.sale_creation import (
 )
 from apps.sales.services.payment_creation import add_sale_payment
 from apps.sales.services.sale_completion import complete_sale
+from apps.sales.services.sale_void import void_sale
+from apps.sales.api.serializers.sale import VoidSaleSerializer
 
 
 class SaleViewSet(
@@ -34,7 +36,7 @@ class SaleViewSet(
 
     queryset = (
         Sale.objects
-        .select_related("processed_by")
+        .select_related("processed_by", "voided_by")
         .prefetch_related(
             "items__product",
             "items__packaging",
@@ -182,6 +184,39 @@ class SaleViewSet(
 
         try:
             complete_sale(sale=sale)
+
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(
+                exc.message_dict
+                if hasattr(exc, "message_dict")
+                else exc.messages
+            ) from exc
+
+        sale.refresh_from_db()
+
+        return Response(
+            self.get_serializer(sale).data,
+            status=status.HTTP_200_OK,
+        )
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="void",
+        permission_classes=[IsAuthenticated, IsOwner],
+    )
+    def void(self, request, pk=None):
+        sale = self.get_object()
+
+        input_serializer = VoidSaleSerializer(data=request.data)
+        input_serializer.is_valid(raise_exception=True)
+
+        try:
+            void_sale(
+                sale=sale,
+                voided_by=request.user,
+                reason=input_serializer.validated_data["reason"],
+            )
 
         except DjangoValidationError as exc:
             raise serializers.ValidationError(

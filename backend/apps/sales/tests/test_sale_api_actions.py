@@ -2,7 +2,7 @@
 from decimal import Decimal
 
 import pytest
-
+from apps.sales.services.sale_completion import complete_sale
 from django.urls import reverse
 
 from rest_framework import status
@@ -487,3 +487,149 @@ def test_api_allows_retail_below_wholesale_minimum(
     sale.refresh_from_db()
     assert sale.items.count() == 1
     assert sale.total_amount == Decimal("500.00")
+
+# SALE VOID API TESTS
+
+@pytest.fixture
+def owner(db):
+    return User.objects.create_user(
+        username="sales_action_owner",
+        password="test-password-123",
+        role=User.Role.OWNER,
+    )
+
+
+@pytest.fixture
+def api_completed_sale(cashier, product, stocked_product):
+    sale = create_sale(processed_by=cashier)
+
+    add_sale_item(
+        sale=sale,
+        product=product,
+        pricing_type="RETAIL",
+        quantity=2,
+    )
+
+    sale.payments.create(
+        payment_method=SalePayment.PaymentMethod.CASH,
+        amount=Decimal("500.00"),
+        received_by=cashier,
+    )
+
+    return complete_sale(sale=sale)
+
+
+@pytest.mark.django_db
+def test_owner_can_void_completed_sale_through_api(
+    api_client,
+    owner,
+    api_completed_sale,
+    product,
+    stocked_product,
+):
+    sale = api_completed_sale
+    original_receipt = sale.receipt_number
+
+    api_client.force_authenticate(user=owner)
+
+    response = api_client.post(
+        reverse("sale-void", args=[sale.pk]),
+        {"reason": "Sale entered incorrectly."},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.data["status"] == Sale.Status.VOIDED
+    assert response.data["void_reason"] == "Sale entered incorrectly."
+    assert response.data["voided_at"] is not None
+    assert response.data["voided_by"] == owner.pk
+    assert response.data["voided_by_name"] == owner.username
+    assert response.data["receipt_number"] == original_receipt
+
+    sale.refresh_from_db()
+    stocked_product.refresh_from_db()
+
+    assert sale.status == Sale.Status.VOIDED
+    assert stocked_product.remaining_quantity == Decimal("24.000")
+    assert sale.payments.count() == 1
+
+
+@pytest.mark.django_db
+def test_cashier_cannot_void_completed_sale(
+    api_client,
+    cashier,
+    api_completed_sale,
+):
+    sale = api_completed_sale
+    api_client.force_authenticate(user=cashier)
+
+    response = api_client.post(
+        reverse("sale-void", args=[sale.pk]),
+        {"reason": "Attempt by cashier."},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+
+    sale.refresh_from_db()
+    assert sale.status == Sale.Status.COMPLETED
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"reason": ""},
+        {"reason": "   "},
+    ],
+)
+def test_void_api_requires_nonblank_reason(
+    api_client,
+    owner,
+    api_completed_sale,
+    payload,
+):
+    sale = api_completed_sale
+    api_client.force_authenticate(user=owner)
+
+    response = api_client.post(
+        reverse("sale-void", args=[sale.pk]),
+        payload,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    sale.refresh_from_db()
+    assert sale.status == Sale.Status.COMPLETED
+    assert sale.voided_at is None
+
+
+@pytest.mark.django_db
+def test_void_api_rejects_duplicate_void(
+    api_client,
+    owner,
+    api_completed_sale,
+    stocked_product,
+):
+    sale = api_completed_sale
+    api_client.force_authenticate(user=owner)
+    url = reverse("sale-void", args=[sale.pk])
+
+    first_response = api_client.post(
+        url,
+        {"reason": "First void request."},
+        format="json",
+    )
+    assert first_response.status_code == status.HTTP_200_OK
+
+    second_response = api_client.post(
+        url,
+        {"reason": "Second void request."},
+        format="json",
+    )
+    assert second_response.status_code == status.HTTP_400_BAD_REQUEST
+
+    stocked_product.refresh_from_db()
+    assert stocked_product.remaining_quantity == Decimal("24.000")

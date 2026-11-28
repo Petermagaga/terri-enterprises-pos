@@ -6,9 +6,12 @@ import {
   Eye,
   LoaderCircle,
   Receipt,
+  AlertTriangle,
+  X,
 } from 'lucide-react'
 
-import { useSales, useSale } from './hooks/useSales'
+import { useAuth } from '../../auth/useAuth'
+import { useSales, useSale, useVoidSale } from './hooks/useSales'
 import { downloadReceiptPdf } from './utils/salesPdf'
 import type { Sale, SaleStatus } from './sales.types'
 
@@ -39,7 +42,61 @@ function getStatusLabel(status: SaleStatus) {
   }
 }
 
-function SaleDetails({ sale }: { sale: Sale }) {
+function getVoidErrorMessage(error: unknown): string | null {
+  if (!error) return null
+
+  if (typeof error === 'object' && 'response' in error) {
+    const response = error.response
+
+    if (response && typeof response === 'object' && 'data' in response) {
+      const data = response.data
+
+      if (data && typeof data === 'object') {
+        if ('detail' in data && typeof data.detail === 'string') {
+          return data.detail
+        }
+
+        const messages = Object.values(data).flatMap((value) => {
+          if (typeof value === 'string') return [value]
+          if (Array.isArray(value)) {
+            return value.filter((item): item is string => typeof item === 'string')
+          }
+          return []
+        })
+
+        if (messages.length) return messages.join(' ')
+      }
+    }
+  }
+
+  return error instanceof Error
+    ? error.message
+    : 'Unable to void this sale. Please try again.'
+}
+
+function SaleDetails({
+  sale,
+  isOwner,
+  isVoidDialogOpen,
+  voidReason,
+  onVoidReasonChange,
+  onOpenVoidDialog,
+  onCancelVoid,
+  onConfirmVoid,
+  isVoiding,
+  voidError,
+}: {
+  sale: Sale
+  isOwner: boolean
+  isVoidDialogOpen: boolean
+  voidReason: string
+  onVoidReasonChange: (value: string) => void
+  onOpenVoidDialog: () => void
+  onCancelVoid: () => void
+  onConfirmVoid: () => void
+  isVoiding: boolean
+  voidError: string | null
+}) {
   return (
     <section className="sales-history-details">
       <div className="sales-history-details-header">
@@ -133,6 +190,117 @@ function SaleDetails({ sale }: { sale: Sale }) {
         )}
       </div>
 
+      {sale.status === 'VOIDED' && (
+        <section className="sales-history-void-audit">
+          <div className="sales-history-void-audit-heading">
+            <AlertTriangle size={18} />
+            <strong>Sale voided</strong>
+          </div>
+          <div className="sales-history-void-audit-grid">
+            <div>
+              <span>Voided on</span>
+              <strong>
+                {sale.voided_at ? formatDate(sale.voided_at) : 'Not available'}
+              </strong>
+            </div>
+            <div>
+              <span>Voided by</span>
+              <strong>{sale.voided_by_name || 'Not available'}</strong>
+            </div>
+          </div>
+          <div className="sales-history-void-reason">
+            <span>Reason</span>
+            <p>{sale.void_reason || 'No reason recorded.'}</p>
+          </div>
+          <p className="sales-history-void-note">
+            Original payment records are retained for audit. This void does not
+            record a cash refund or an M-Pesa reversal.
+          </p>
+        </section>
+      )}
+
+      {isOwner && sale.status === 'COMPLETED' && (
+        <section className="sales-history-void-actions">
+          {!isVoidDialogOpen ? (
+            <button
+              type="button"
+              className="sales-history-void-button"
+              onClick={onOpenVoidDialog}
+            >
+              <AlertTriangle size={16} />
+              Void sale
+            </button>
+          ) : (
+            <div className="sales-history-void-dialog">
+              <div className="sales-history-void-dialog-heading">
+                <div>
+                  <strong>Confirm sale void</strong>
+                  <p>
+                    This will reverse the sale and restore its original stock
+                    batches. The sale record and payment history will remain.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="sales-history-void-close"
+                  onClick={onCancelVoid}
+                  disabled={isVoiding}
+                  aria-label="Close void sale form"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <label htmlFor="sale-void-reason">Reason for voiding</label>
+              <textarea
+                id="sale-void-reason"
+                value={voidReason}
+                onChange={(event) => onVoidReasonChange(event.target.value)}
+                maxLength={1000}
+                rows={3}
+                placeholder="Explain why this sale must be voided..."
+                disabled={isVoiding}
+              />
+              <div className="sales-history-void-form-footer">
+                <span>{voidReason.length}/1000 characters</span>
+                <div>
+                  <button
+                    type="button"
+                    className="sales-history-void-cancel"
+                    onClick={onCancelVoid}
+                    disabled={isVoiding}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="sales-history-void-confirm"
+                    onClick={onConfirmVoid}
+                    disabled={
+                      isVoiding ||
+                      !voidReason.trim() ||
+                      voidReason.trim().length > 1000
+                    }
+                  >
+                    {isVoiding ? (
+                      <>
+                        <LoaderCircle className="spin" size={15} />
+                        Voiding...
+                      </>
+                    ) : (
+                      'Confirm void'
+                    )}
+                  </button>
+                </div>
+              </div>
+              {voidError && (
+                <p className="sales-history-void-error">{voidError}</p>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
       {sale.status === 'COMPLETED' && sale.completed_at && (
         <p className="sales-history-completed">
           Completed on {formatDate(sale.completed_at)}
@@ -157,6 +325,12 @@ function SaleDetails({ sale }: { sale: Sale }) {
 export default function SalesHistoryPage() {
   const [page, setPage] = useState(1)
   const [selectedSaleId, setSelectedSaleId] = useState<number | null>(null)
+  const [isVoidDialogOpen, setIsVoidDialogOpen] = useState(false)
+  const [voidReason, setVoidReason] = useState('')
+
+  const { user } = useAuth()
+  const isOwner = user?.role === 'OWNER'
+  const voidSaleMutation = useVoidSale()
 
   const {
     data,
@@ -173,6 +347,53 @@ export default function SalesHistoryPage() {
 
   const sales = data?.results ?? []
   const totalPages = data ? Math.ceil(data.count / 20) : 0
+
+  function handleSelectSale(saleId: number) {
+    if (voidSaleMutation.isPending) return
+
+    if (saleId !== selectedSaleId) {
+      setIsVoidDialogOpen(false)
+      setVoidReason('')
+      voidSaleMutation.reset()
+    }
+
+    setSelectedSaleId(saleId)
+  }
+
+  function handlePageChange(nextPage: number) {
+    if (voidSaleMutation.isPending) return
+
+    setPage(nextPage)
+    setSelectedSaleId(null)
+    setIsVoidDialogOpen(false)
+    setVoidReason('')
+    voidSaleMutation.reset()
+  }
+
+  function handleConfirmVoid() {
+    if (!selectedSale || !voidReason.trim()) return
+
+    voidSaleMutation.mutate(
+      {
+        saleId: selectedSale.id,
+        reason: voidReason.trim(),
+      },
+      {
+        onSuccess: () => {
+          setIsVoidDialogOpen(false)
+          setVoidReason('')
+        },
+      },
+    )
+  }
+
+  function handleCancelVoid() {
+    if (voidSaleMutation.isPending) return
+    setIsVoidDialogOpen(false)
+    setVoidReason('')
+  }
+
+  const voidError = getVoidErrorMessage(voidSaleMutation.error)
 
   if (isLoading) {
     return (
@@ -236,7 +457,7 @@ export default function SalesHistoryPage() {
                   className={`sales-history-row ${
                     selectedSaleId === sale.id ? 'selected' : ''
                   }`}
-                  onClick={() => setSelectedSaleId(sale.id)}
+                  onClick={() => handleSelectSale(sale.id)}
                 >
                   <div className="sales-history-row-main">
                     <div>
@@ -268,10 +489,7 @@ export default function SalesHistoryPage() {
             <button
               type="button"
               disabled={page <= 1}
-              onClick={() => {
-                setPage((current) => current - 1)
-                setSelectedSaleId(null)
-              }}
+              onClick={() => handlePageChange(page - 1)}
             >
               <ChevronLeft size={17} />
               Previous
@@ -284,10 +502,7 @@ export default function SalesHistoryPage() {
             <button
               type="button"
               disabled={!data?.next}
-              onClick={() => {
-                setPage((current) => current + 1)
-                setSelectedSaleId(null)
-              }}
+              onClick={() => handlePageChange(page + 1)}
             >
               Next
               <ChevronRight size={17} />
@@ -312,7 +527,21 @@ export default function SalesHistoryPage() {
               Unable to load this transaction's details.
             </div>
           ) : (
-            <SaleDetails sale={selectedSale} />
+            <SaleDetails
+              sale={selectedSale}
+              isOwner={isOwner}
+              isVoidDialogOpen={isVoidDialogOpen}
+              voidReason={voidReason}
+              onVoidReasonChange={setVoidReason}
+              onOpenVoidDialog={() => {
+                voidSaleMutation.reset()
+                setIsVoidDialogOpen(true)
+              }}
+              onCancelVoid={handleCancelVoid}
+              onConfirmVoid={handleConfirmVoid}
+              isVoiding={voidSaleMutation.isPending}
+              voidError={voidError}
+            />
           )}
         </section>
       </div>

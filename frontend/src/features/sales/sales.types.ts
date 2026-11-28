@@ -44,6 +44,10 @@ export interface Sale {
   payments: SalePayment[]
   created_at: string
   completed_at: string | null
+  voided_at: string | null
+  voided_by: number | null
+  voided_by_name: string | null
+  void_reason: string
 }
 
 

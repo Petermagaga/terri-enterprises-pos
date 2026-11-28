@@ -18,6 +18,7 @@ from apps.sales.models import SalePayment
 from apps.sales.services.sale_creation import create_sale, add_sale_item
 from apps.sales.services.payment_creation import add_sale_payment
 from apps.sales.services.sale_completion import complete_sale
+from apps.sales.services.sale_void import void_sale
 from apps.suppliers.models import Supplier
 
 
@@ -30,6 +31,15 @@ def cashier():
         username="dashboard_cashier",
         password="TestPassword123!",
         role=User.Role.CASHIER,
+    )
+
+
+@pytest.fixture
+def owner():
+    return User.objects.create_user(
+        username="dashboard_owner",
+        password="TestPassword123!",
+        role=User.Role.OWNER,
     )
 
 
@@ -155,3 +165,42 @@ def test_cashier_dashboard_only_includes_own_sales_and_collections(
 
     assert "total_cost" not in summary
     assert "gross_profit" not in summary
+
+def test_cashier_dashboard_excludes_voided_sales_and_collections(
+    cashier,
+    owner,
+    product,
+    stocked_product,
+):
+    sale = create_sale(processed_by=cashier)
+
+    add_sale_item(
+        sale=sale,
+        product=product,
+        pricing_type="RETAIL",
+        quantity=2,
+    )
+
+    add_sale_payment(
+        sale=sale,
+        payment_method=SalePayment.PaymentMethod.CASH,
+        amount=Decimal("500.00"),
+        received_by=cashier,
+    )
+
+    completed_sale = complete_sale(sale=sale)
+
+    void_sale(
+        sale=completed_sale,
+        voided_by=owner,
+        reason="Dashboard regression test",
+    )
+
+    summary = get_cashier_dashboard_summary(cashier)
+
+    assert summary["sales_summary"]["sale_count"] == 0
+    assert summary["sales_summary"]["revenue"] == Decimal("0.00")
+    assert summary["payment_summary"]["cash"]["total_amount"] == Decimal("0.00")
+    assert summary["payment_summary"]["mpesa"]["total_amount"] == Decimal("0.00")
+    assert summary["payment_summary"]["total_collections"] == Decimal("0.00")
+    assert summary["recent_sales"] == []

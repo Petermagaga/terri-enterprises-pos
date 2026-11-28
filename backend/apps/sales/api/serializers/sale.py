@@ -75,10 +75,17 @@ class SaleSerializer(
     items = SaleItemSerializer(many=True, read_only=True)
     payments = SalePaymentSerializer(many=True, read_only=True)
     processed_by_name = serializers.SerializerMethodField()
+    voided_by_name = serializers.SerializerMethodField()
 
     def get_processed_by_name(self, obj):
         full_name = obj.processed_by.get_full_name().strip()
         return full_name or obj.processed_by.username
+
+    def get_voided_by_name(self, obj):
+        if not obj.voided_by:
+            return None
+        full_name = obj.voided_by.get_full_name().strip()
+        return full_name or obj.voided_by.username
 
     gross_profit = serializers.DecimalField(
         max_digits=15,
@@ -101,5 +108,16 @@ class SaleSerializer(
             "payments",
             "created_at",
             "completed_at",
+            "voided_at",
+            "voided_by",
+            "voided_by_name",
+            "void_reason",
         ]
         read_only_fields = fields
+
+class VoidSaleSerializer(serializers.Serializer):
+    reason = serializers.CharField(
+        max_length=1000,
+        allow_blank=False,
+        trim_whitespace=True,
+    )

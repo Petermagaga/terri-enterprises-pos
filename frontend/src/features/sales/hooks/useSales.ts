@@ -86,3 +86,23 @@ export function useCompleteSale() {
     },
   })
 }
+
+export function useVoidSale() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({
+      saleId,
+      reason,
+    }: {
+      saleId: number
+      reason: string
+    }) => salesService.voidSale(saleId, reason),
+    onSuccess: (sale) => {
+      queryClient.setQueryData(['sales', 'detail', sale.id], sale)
+      queryClient.invalidateQueries({ queryKey: ['sales'] })
+      queryClient.invalidateQueries({ queryKey: ['inventory-valuation'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard', 'owner'] })
+    },
+  })
+}

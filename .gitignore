@@ -48,3 +48,6 @@ desktop.ini
 # Temporary files
 *.tmp
 *.bak
+
+# Local production database backups and maintenance scripts
+/backups/

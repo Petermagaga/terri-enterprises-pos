@@ -59,4 +59,13 @@ export const salesService = {
 
     return response.data
   },
+
+  async voidSale(saleId: number, reason: string): Promise<Sale> {
+    const response = await apiClient.post<Sale>(
+      `/sales/${saleId}/void/`,
+      { reason },
+    )
+
+    return response.data
+  },
 }
